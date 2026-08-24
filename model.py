@@ -18,7 +18,7 @@ class SimpleGate(nn.Module):
         x1, x2 = x.chunk(2, dim=1)
         return x1 * x2
 
-class LS_ConvMix(nn.Module):
+class LCDConv(nn.Module):
     def __init__(self, dim, large_kernel=7, small_kernel=3, groups=4):
         super().__init__()
         self.dim = dim
@@ -45,16 +45,16 @@ class LS_ConvMix(nn.Module):
         out = rearrange(out, 'b g c (h w) -> b (g c) h w', h=H, w=W)
         return self.out_proj(out)
 
-class GDSA(nn.Module):
+class LDE(nn.Module):
     def __init__(self, c):
         super().__init__()
         self.conv1 = nn.Conv2d(c, c, 1)        
-        self.ls_convmix = LS_ConvMix(c, large_kernel=7, small_kernel=3, groups=4)
+        self.lcdconv = LCDConv(c, large_kernel=7, small_kernel=3, groups=4)
         self.sca = nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Conv2d(c, c, 1))
         self.conv2 = nn.Conv2d(c, c, 1, bias=False)
         
     def forward(self, inp):
-        x = self.ls_convmix(inp)
+        x = self.lcdconv(inp)
         x = x * self.sca(x)
         gate = torch.tanh(self.conv1(inp))
         x = gate * x
@@ -62,7 +62,7 @@ class GDSA(nn.Module):
 
         return out
 
-class FeatureWiseAffine(nn.Module):
+class GDC(nn.Module):
     def __init__(self, dim):
         super().__init__()
         self.channel_scale = nn.Sequential(
@@ -86,14 +86,14 @@ class FeatureWiseAffine(nn.Module):
         x = self.conv_out(x * modulation)
         return x
     
-class NAFBlock(nn.Module):
+class GLDEB(nn.Module):
     def __init__(self, c, DW_Expand=2):
         super().__init__()
         dim = c * DW_Expand
         self.norm1 = LayerNorm2d(c)
         
-        self.affine = FeatureWiseAffine(c)
-        self.gdsa = GDSA(c)
+        self.gdc = GDC(c)
+        self.lde = LDE(c)
         self.norm2 = LayerNorm2d(c)
 
         self.norm3 = LayerNorm2d(c)
@@ -107,14 +107,14 @@ class NAFBlock(nn.Module):
 
     def forward(self, inp):
 
-        ## channel and spatial modulation
+        ## channel and spatial modulation (Global Degradation Calibration)
         x = self.norm1(inp)
-        x = self.affine(x)
+        x = self.gdc(x)
         y = inp + x
         
-        ## GDSA
+        ## Local Detail Enhancement
         x = self.norm2(y)
-        x = self.gdsa(x)
+        x = self.lde(x)
         z = y + x 
 
         ## FFN / MLP
@@ -125,9 +125,7 @@ class NAFBlock(nn.Module):
 
         return z + self.beta * x
 
-
-
-class Enhance_model(nn.Module):
+class GLDENet(nn.Module):
     def __init__(self, img_channel=3, width=40, middle_blk_num=1, 
                  enc_blk_nums=[1,1,4], dec_blk_nums=[1,1,2], drop_out_rate=0.):
         super().__init__()
@@ -141,16 +139,16 @@ class Enhance_model(nn.Module):
 
         chan = width
         for n in enc_blk_nums:
-            self.encoders.append(nn.ModuleList([NAFBlock(c=chan) for _ in range(n)]))
+            self.encoders.append(nn.ModuleList([GLDEB(c=chan) for _ in range(n)]))
             self.downs.append(nn.Conv2d(chan, chan*2, 2, 2))
             chan *= 2
 
-        self.middle_blks = nn.ModuleList([NAFBlock(c=chan) for _ in range(middle_blk_num)])
+        self.middle_blks = nn.ModuleList([GLDEB(c=chan) for _ in range(middle_blk_num)])
 
         for n in dec_blk_nums:
             self.ups.append(nn.Sequential(nn.Conv2d(chan, chan*2, 1, bias=False), nn.PixelShuffle(2)))
             chan //= 2
-            self.decoders.append(nn.ModuleList([NAFBlock(c=chan) for _ in range(n)]))
+            self.decoders.append(nn.ModuleList([GLDEB(c=chan) for _ in range(n)]))
 
         self.padder_size = 2 ** len(enc_blk_nums)
         self.ending = nn.Conv2d(width, img_channel, 3, padding=1, stride=1, bias=True)
@@ -203,7 +201,7 @@ if __name__ == '__main__':
     dec_blks = [1, 1, 2]
     inp_shape = (3, 256, 256)
     
-    net = Enhance_model(img_channel=img_channel, width=width, middle_blk_num=middle_blk_num,
+    net = GLDENet(img_channel=img_channel, width=width, middle_blk_num=middle_blk_num,
                         enc_blk_nums=enc_blks, dec_blk_nums=dec_blks).to('cuda')
     
     torch.cuda.synchronize()
