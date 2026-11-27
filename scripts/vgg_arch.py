@@ -40,7 +40,7 @@ class Registry():
 
     def _do_register(self, name, obj):
         assert (name not in self._obj_map), (f"An object named '{name}' was already registered "
-                                             f"in '{self._name}' registry!")
+                                            f"in '{self._name}' registry!")
         self._obj_map[name] = obj
 
     def register(self, obj=None):
@@ -178,12 +178,22 @@ class VGGFeatureExtractor(nn.Module):
             if idx > max_idx:
                 max_idx = idx
 
+        # if os.path.exists(VGG_PRETRAIN_PATH):
+        #     vgg_net = getattr(vgg, vgg_type)(pretrained=False)
+        #     state_dict = torch.load(VGG_PRETRAIN_PATH, map_location=lambda storage, loc: storage)
+        #     vgg_net.load_state_dict(state_dict)
+        # else:
+        #     vgg_net = getattr(vgg, vgg_type)(pretrained=True)
+
+        from torchvision.models import vgg19, VGG19_Weights
+
         if os.path.exists(VGG_PRETRAIN_PATH):
-            vgg_net = getattr(vgg, vgg_type)(pretrained=False)
+            vgg_net = vgg19(weights=None)  # 不加载默认权重
             state_dict = torch.load(VGG_PRETRAIN_PATH, map_location=lambda storage, loc: storage)
             vgg_net.load_state_dict(state_dict)
         else:
-            vgg_net = getattr(vgg, vgg_type)(pretrained=True)
+            vgg_net = vgg19(weights=VGG19_Weights.DEFAULT)
+
 
         features = vgg_net.features[:max_idx + 1]
 

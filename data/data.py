@@ -1,4 +1,4 @@
-from torchvision.transforms import Compose, ToTensor, RandomCrop, RandomHorizontalFlip, RandomVerticalFlip
+from torchvision.transforms import Compose, ToTensor, RandomCrop, RandomHorizontalFlip, RandomVerticalFlip, CenterCrop
 from data.LOLdataset import *
 from data.eval_sets import *
 from data.SICE_blur_SID import *
@@ -11,6 +11,13 @@ def transform1(size=256):
         ToTensor(),
     ])
 
+
+def transform3(size=2000):
+    return Compose([
+        CenterCrop((size, size)),
+        ToTensor()
+    ])
+
 def transform2():
     return Compose([ToTensor()])
 
@@ -18,6 +25,9 @@ def transform2():
 
 def get_lol_training_set(data_dir,size):
     return LOLDatasetFromFolder(data_dir, transform=transform1(size))
+
+def get_LSRW_training_set(data_dir,size):
+    return LSRWDatasetFromFolder(data_dir, transform=transform1(size))
 
 
 def get_lol_v2_training_set(data_dir,size):
@@ -44,3 +54,10 @@ def get_SICE_eval_set(data_dir):
 
 def get_eval_set(data_dir):
     return DatasetFromFolderEval(data_dir, transform=transform2())
+
+def get_eval_set_coal(data_dir):
+    return DatasetFromFolderEval(data_dir, transform=transform3())
+
+# 监测数据集
+def get_valing_training_set(data_dir):
+    return DatasetFromFolder(data_dir, transform=transform2())

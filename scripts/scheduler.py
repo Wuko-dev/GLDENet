@@ -100,11 +100,11 @@ class CosineAnnealingRestartCyclicLR(_LRScheduler):
     """
 
     def __init__(self,
-                 optimizer,
-                 periods,
-                 restart_weights=(1, ),
-                 eta_mins=(0, ),
-                 last_epoch=-1):
+                optimizer,
+                periods,
+                restart_weights=(1, ),
+                eta_mins=(0, ),
+                last_epoch=-1):
         self.periods = periods
         self.restart_weights = restart_weights
         self.eta_mins = eta_mins

@@ -1,5 +1,4 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "0"
 import torch
 import glob
 import cv2
@@ -10,14 +9,14 @@ from tqdm import tqdm
 import argparse
 import platform
 
-mea_parser = argparse.ArgumentParser(description='Measure')
-mea_parser.add_argument('--use_GT_mean', action='store_true', help='Use the mean of GT to rectify the output of the model')
-mea_parser.add_argument('--lol', action='store_true', help='measure lolv1 dataset')
-mea_parser.add_argument('--lol_v2_real', action='store_true', help='measure lol_v2_real dataset')
-mea_parser.add_argument('--lol_v2_syn', action='store_true', help='measure lol_v2_syn dataset')
-mea_parser.add_argument('--SICE_grad', action='store_true', help='measure SICE_grad dataset')
-mea_parser.add_argument('--SICE_mix', action='store_true', help='measure SICE_mix dataset')
-mea = mea_parser.parse_args()
+from PIL import Image
+
+def is_image_file(filename):
+    return any(filename.endswith(extension) for extension in [".png", ".jpg", ".bmp", ".JPG", ".jpeg"])
+
+def load_img(filepath):
+    img = Image.open(filepath).convert('RGB')
+    return img
 
 def ssim(prediction, target):
     C1 = (0.01 * 255)**2
@@ -36,7 +35,7 @@ def ssim(prediction, target):
     sigma12 = cv2.filter2D(img1 * img2, -1, window)[5:-5, 5:-5] - mu1_mu2
     ssim_map = ((2 * mu1_mu2 + C1) *
                 (2 * sigma12 + C2)) / ((mu1_sq + mu2_sq + C1) *
-                                       (sigma1_sq + sigma2_sq + C2))
+                                    (sigma1_sq + sigma2_sq + C2))
     return ssim_map.mean()
 
 def calculate_ssim(target, ref):
@@ -69,14 +68,17 @@ def calculate_psnr(target, ref):
     psnr = 10.0 * np.log10(255.0 * 255.0 / (np.mean(np.square(diff)) + 1e-8))
     return psnr
 
-def metrics(im_dir, label_dir, use_GT_mean):
+def metrics(im_dir, label_dir, use_GT_mean=False):
     avg_psnr = 0
     avg_ssim = 0
     avg_lpips = 0
+    gt_avg_psnr = 0
+    gt_avg_ssim = 0
+    gt_avg_lpips = 0
     n = 0
     loss_fn = lpips.LPIPS(net='alex')
     loss_fn.cuda()
-    for item in tqdm(sorted(glob.glob(im_dir))):
+    for item in sorted(glob.glob(im_dir)):
         n += 1
         
         im1 = Image.open(item).convert('RGB') 
@@ -94,51 +96,76 @@ def metrics(im_dir, label_dir, use_GT_mean):
         im1 = im1.resize((h, w))  
         im1 = np.array(im1) 
         im2 = np.array(im2)
-        
-        if use_GT_mean:
-            mean_restored = cv2.cvtColor(im1, cv2.COLOR_RGB2GRAY).mean()
-            mean_target = cv2.cvtColor(im2, cv2.COLOR_RGB2GRAY).mean()
-            im1 = np.clip(im1 * (mean_target/mean_restored), 0, 255)
-        
+
         score_psnr = calculate_psnr(im1, im2)
         score_ssim = calculate_ssim(im1, im2)
         ex_p0 = lpips.im2tensor(im1).cuda()
-        ex_ref = lpips.im2tensor(im2).cuda()
-        
-
+        ex_ref = lpips.im2tensor(im2).cuda()  
         score_lpips = loss_fn.forward(ex_ref, ex_p0)
     
         avg_psnr += score_psnr
         avg_ssim += score_ssim
         avg_lpips += score_lpips.item()
+
+        # gt-mean metrics
+        mean_restored = cv2.cvtColor(im1, cv2.COLOR_RGB2GRAY).mean()
+        mean_target = cv2.cvtColor(im2, cv2.COLOR_RGB2GRAY).mean()
+        gt_im1 = np.clip(im1 * (mean_target/mean_restored), 0, 255)
+
+        gt_score_psnr = calculate_psnr(gt_im1, im2)
+        gt_score_ssim = calculate_ssim(gt_im1, im2)
+        gt_ex_p0 = lpips.im2tensor(gt_im1).cuda()
+        gt_ex_ref = lpips.im2tensor(im2).cuda()
+        gt_score_lpips = loss_fn.forward(gt_ex_ref, gt_ex_p0)
+    
+        gt_avg_psnr += gt_score_psnr
+        gt_avg_ssim += gt_score_ssim
+        gt_avg_lpips += gt_score_lpips.item()
+
         torch.cuda.empty_cache()
     
 
     avg_psnr = avg_psnr / n
     avg_ssim = avg_ssim / n
     avg_lpips = avg_lpips / n
-    return avg_psnr, avg_ssim, avg_lpips
+
+    gt_avg_psnr = gt_avg_psnr / n
+    gt_avg_ssim = gt_avg_ssim / n
+    gt_avg_lpips = gt_avg_lpips / n
+    
+    return avg_psnr, avg_ssim, avg_lpips, gt_avg_psnr, gt_avg_ssim, gt_avg_lpips
 
 
 if __name__ == '__main__':
-    
-    if mea.lol:
-        im_dir = './output/LOLv1/*.png'
-        label_dir = './datasets/LOLdataset/eval15/high/'
-    if mea.lol_v2_real:
-        im_dir = './output/LOLv2_real/*.png'
-        label_dir = './datasets/LOLv2/Real_captured/Test/Normal/'
-    if mea.lol_v2_syn:
-        im_dir = './output/LOLv2_syn/*.png'
-        label_dir = './datasets/LOLv2/Synthetic/Test/Normal/'
-    if mea.SICE_grad:
-        im_dir = './output/SICE_grad/*.png'
-        label_dir = './datasets/SICE/SICE_Reshape/'
-    if mea.SICE_mix:
-        im_dir = './output/SICE_mix/*.png'
-        label_dir = './datasets/SICE/SICE_Reshape/'
 
-    avg_psnr, avg_ssim, avg_lpips = metrics(im_dir, label_dir, mea.use_GT_mean)
-    print("===> Avg.PSNR: {:.4f} dB ".format(avg_psnr))
-    print("===> Avg.SSIM: {:.4f} ".format(avg_ssim))
-    print("===> Avg.LPIPS: {:.4f} ".format(avg_lpips))
+    # im_dir = './output/LOLv1/*.png'
+    # label_dir = '/data1/yz/Dataset/LOLv1/eval15/high/'
+    
+    # im_dir = './output/LOLv2_syn/*.png'
+    # label_dir = '/data1/yz/Dataset/LOLv2/Synthetic/Test/Normal/'
+
+    im_dir = '/data1/yz/NC_Major_Revise/Items_GLDENet/output/LOLv2_real/*.png'
+    label_dir = '/data1/yz/Dataset/LOLv2/Real_captured/Test/Normal/'
+
+    avg_psnr, avg_ssim, avg_lpips, gt_avg_psnr, gt_avg_ssim, gt_avg_lpips = \
+                                metrics(im_dir, label_dir)
+    print("===> Avg.PSNR: {:.4f} dB   Avg.SSIM: {:.4f}   Avg.LPIPS: {:.4f}".format(
+        avg_psnr, avg_ssim, avg_lpips ))
+    print("===> GTM.PSNR: {:.4f} dB   GTM.SSIM: {:.4f}   GTM.LPIPS: {:.4f}".format(
+        gt_avg_psnr, gt_avg_ssim, gt_avg_lpips ))
+
+
+    # folder = '/data/yz/model_lolv2/results/LOLv2_real/'
+    # label_dir = './datasets/LOLv2/Real_captured/Test/Normal/'
+    # from os.path import join
+    # from os import listdir
+
+
+    # data_filenames = [join(folder, x) for x in listdir(folder) if is_image_file(x)]
+    # for im_dir in data_filenames:
+    #     _, file1 = os.path.split(im_dir)
+    #     print("===> img: ", file1)
+    #     avg_psnr, avg_ssim, avg_lpips = metrics(im_dir, label_dir, mea.use_GT_mean)
+    #     print("===> Avg.PSNR: {:.4f} dB ".format(avg_psnr))
+    #     print("===> Avg.SSIM: {:.4f} ".format(avg_ssim))
+    #     print("===> Avg.LPIPS: {:.4f} ".format(avg_lpips))
